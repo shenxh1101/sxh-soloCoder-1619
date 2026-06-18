@@ -15,7 +15,11 @@ export interface PurchaseRecord {
   quantity: number;
   unitCost: number;
   totalCost: number;
+  remaining: number;
   date: string;
+  purchaseDate: string;
+  supplier: string;
+  remark: string;
 }
 
 export interface BouquetFlower {
@@ -29,6 +33,7 @@ export interface BouquetTemplate {
   description: string;
   suggestedPrice: number;
   flowers: BouquetFlower[];
+  isCustom?: boolean;
 }
 
 export interface BouquetFlowerUsed {
@@ -60,6 +65,20 @@ export interface WasteRecord {
   date: string;
 }
 
+export interface MonthlyFlowerSummary {
+  flowerId: string;
+  name: string;
+  emoji: string;
+  purchaseCost: number;
+  purchaseQuantity: number;
+  usedQuantity: number;
+  usedCost: number;
+  wasteQuantity: number;
+  wasteCost: number;
+  remainingStock: number;
+  remainingValue: number;
+}
+
 export const INITIAL_FLOWERS: Flower[] = [
   { id: "rose", name: "玫瑰", emoji: "🌹", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 20, color: "#E8B4B8" },
   { id: "lily", name: "百合", emoji: "🌸", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 10, color: "#F5E6D3" },
@@ -75,6 +94,7 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
     description: "19枝红玫瑰，表达浓浓爱意",
     suggestedPrice: 299,
     flowers: [{ flowerId: "rose", quantity: 19 }],
+    isCustom: false,
   },
   {
     id: "rose-33",
@@ -82,6 +102,7 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
     description: "33枝红玫瑰，三生三世的爱",
     suggestedPrice: 499,
     flowers: [{ flowerId: "rose", quantity: 33 }],
+    isCustom: false,
   },
   {
     id: "rose-lily",
@@ -92,6 +113,7 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
       { flowerId: "rose", quantity: 11 },
       { flowerId: "lily", quantity: 2 },
     ],
+    isCustom: false,
   },
   {
     id: "sunflower-6",
@@ -99,6 +121,7 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
     description: "6枝向日葵，阳光灿烂",
     suggestedPrice: 168,
     flowers: [{ flowerId: "sunflower", quantity: 6 }],
+    isCustom: false,
   },
   {
     id: "carnation-20",
@@ -106,6 +129,7 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
     description: "20枝粉色康乃馨，感恩之选",
     suggestedPrice: 188,
     flowers: [{ flowerId: "carnation", quantity: 20 }],
+    isCustom: false,
   },
   {
     id: "mixed",
@@ -118,5 +142,6 @@ export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
       { flowerId: "eustoma", quantity: 5 },
       { flowerId: "carnation", quantity: 3 },
     ],
+    isCustom: false,
   },
 ];

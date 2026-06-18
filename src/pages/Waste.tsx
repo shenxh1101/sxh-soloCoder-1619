@@ -1,27 +1,64 @@
-import { useState } from "react";
-import { Trash2, AlertTriangle, History } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Trash2, AlertTriangle, History, Info } from "lucide-react";
 import { useFlowerStore } from "@/store/flowerStore";
 
 const WASTE_REASONS = ["蔫了", "不新鲜", "碰伤", "过期", "其他"];
 
 export default function Waste() {
-  const { flowers, wasteRecords, addWaste, getMonthWasteCost, getTodayWasteCost } = useFlowerStore();
+  const { flowers, wasteRecords, addWaste, getMonthWasteCost, getTodayWasteCost, getMaxWasteQuantity } =
+    useFlowerStore();
   const [selectedFlower, setSelectedFlower] = useState(flowers[0]?.id || "");
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState(WASTE_REASONS[0]);
-  const [showSuccess, setShowSuccess] = useState(false);
+  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  const maxQuantity = getMaxWasteQuantity(selectedFlower);
+  const currentFlower = flowers.find((f) => f.id === selectedFlower);
+
+  useEffect(() => {
+    setQuantity("");
+    setMessage(null);
+  }, [selectedFlower]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedFlower || !quantity) return;
-    addWaste(selectedFlower, Number(quantity), reason);
-    setQuantity("");
-    setShowSuccess(true);
-    setTimeout(() => setShowSuccess(false), 2000);
+    setMessage(null);
+
+    if (!selectedFlower) {
+      setMessage({ type: "error", text: "请选择花材" });
+      return;
+    }
+    if (!quantity || Number(quantity) <= 0) {
+      setMessage({ type: "error", text: "请输入正确的损耗数量" });
+      return;
+    }
+
+    const numQuantity = Number(quantity);
+    if (numQuantity > maxQuantity) {
+      setMessage({
+        type: "error",
+        text: `损耗数量不能超过当前库存（最多${maxQuantity}枝）`,
+      });
+      return;
+    }
+
+    const result = addWaste(selectedFlower, numQuantity, reason);
+    if (result.success) {
+      setQuantity("");
+      setMessage({ type: "success", text: "✅ 损耗登记成功！库存已扣减" });
+      setTimeout(() => setMessage(null), 2000);
+    } else {
+      setMessage({ type: "error", text: result.message });
+    }
   };
 
   const todayWaste = getTodayWasteCost();
   const monthWaste = getMonthWasteCost();
+  const unitCost = currentFlower?.avgCost || 0;
+  const numQuantity = Number(quantity) || 0;
+  const estimatedCost = numQuantity > 0 ? numQuantity * unitCost : 0;
+  const isOverStock = numQuantity > maxQuantity;
+  const isValidQuantity = numQuantity > 0 && numQuantity <= maxQuantity;
 
   return (
     <div className="space-y-6">
@@ -66,22 +103,54 @@ export default function Waste() {
                 className="input-field"
               >
                 {flowers.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.emoji} {f.name}（当前库存：{f.stock}枝，均价¥{f.avgCost.toFixed(2)}）
+                  <option key={f.id} value={f.id} disabled={f.stock === 0}>
+                    {f.emoji} {f.name}（库存：{f.stock}枝，均价¥{f.avgCost.toFixed(2)}）
                   </option>
                 ))}
               </select>
             </div>
+
+            <div className="bg-blue-50 border border-blue-100 rounded-xl p-3">
+              <div className="flex items-start gap-2">
+                <Info size={16} className="text-blue-500 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-sm text-blue-700">
+                    当前最多可登记 <b>{maxQuantity}</b> 枝
+                    {currentFlower && maxQuantity > 0 && (
+                      <span className="text-blue-600">
+                        （{currentFlower.emoji} {currentFlower.name}）
+                      </span>
+                    )}
+                  </p>
+                  {maxQuantity === 0 && (
+                    <p className="text-xs text-blue-500 mt-0.5">该花材已无库存，请先进货</p>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div>
               <label className="label">损耗数量（枝）</label>
               <input
                 type="number"
                 min="1"
+                max={maxQuantity}
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                placeholder="请输入数量"
-                className="input-field"
+                onChange={(e) => {
+                  setQuantity(e.target.value);
+                  setMessage(null);
+                }}
+                placeholder={`请输入数量（最多${maxQuantity}）`}
+                disabled={maxQuantity === 0}
+                className={`input-field ${isOverStock ? "border-warm-500 bg-warm-50" : ""} ${
+                  maxQuantity === 0 ? "opacity-50 cursor-not-allowed" : ""
+                }`}
               />
+              {isOverStock && (
+                <p className="text-xs text-warm-600 mt-1">
+                  ⚠️ 数量超过库存！最多只能登记 {maxQuantity} 枝
+                </p>
+              )}
             </div>
             <div>
               <label className="label">损耗原因</label>
@@ -97,20 +166,28 @@ export default function Waste() {
                 ))}
               </select>
             </div>
-            {quantity && selectedFlower && (
+            {isValidQuantity && (
               <div className="bg-warm-300/20 rounded-xl p-4">
                 <p className="text-sm text-gray-500">本次损耗金额</p>
-                <p className="text-xl font-semibold text-warm-600 mt-1">
-                  ¥{(Number(quantity) * (flowers.find((f) => f.id === selectedFlower)?.avgCost || 0)).toFixed(2)}
-                </p>
+                <p className="text-xl font-semibold text-warm-600 mt-1">¥{estimatedCost.toFixed(2)}</p>
               </div>
             )}
-            {showSuccess && (
-              <div className="bg-leaf-50 text-leaf-600 rounded-xl p-3 text-sm text-center">
-                ✅ 损耗登记成功！库存已扣减
+            {message && (
+              <div
+                className={`rounded-xl p-3 text-sm text-center ${
+                  message.type === "success"
+                    ? "bg-leaf-50 text-leaf-600"
+                    : "bg-warm-300/20 text-warm-600"
+                }`}
+              >
+                {message.text}
               </div>
             )}
-            <button type="submit" className="btn-warm w-full">
+            <button
+              type="submit"
+              disabled={maxQuantity === 0 || !isValidQuantity}
+              className="btn-warm w-full disabled:opacity-50 disabled:cursor-not-allowed"
+            >
               确认损耗
             </button>
           </form>

@@ -13,14 +13,26 @@ import {
   Line,
   Legend,
 } from "recharts";
-import { BarChart3, TrendingDown, TrendingUp } from "lucide-react";
+import { BarChart3, Download, TrendingDown, TrendingUp } from "lucide-react";
 import { useFlowerStore } from "@/store/flowerStore";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 const COLORS = ["#E8B4B8", "#F5E6D3", "#FFB5B5", "#FFD93D", "#C9B1FF"];
 
 export default function Statistics() {
-  const { getWeeklyFlowerUsage, getMonthlyWasteByFlower, getWeeklyTrend, flowers } = useFlowerStore();
+  const {
+    getWeeklyFlowerUsage,
+    getMonthlyWasteByFlower,
+    getWeeklyTrend,
+    flowers,
+    getMonthlySummary,
+    exportMonthlyCSV,
+  } = useFlowerStore();
+
+  const now = new Date();
+  const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const [selectedMonth, setSelectedMonth] = useState(defaultMonth);
+  const monthlySummary = useMemo(() => getMonthlySummary(selectedMonth), [getMonthlySummary, selectedMonth]);
 
   const weeklyUsage = getWeeklyFlowerUsage();
   const monthlyWaste = getMonthlyWasteByFlower();
@@ -264,6 +276,115 @@ export default function Statistics() {
           </div>
         </div>
       )}
+
+      <div className="card">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
+          <div>
+            <h2 className="font-serif text-lg font-semibold text-gray-800">月度经营汇总</h2>
+            <p className="text-sm text-gray-400 mt-1">各花材全月进销存明细</p>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="input px-4 py-2 w-40"
+            />
+            <button
+              onClick={() => {
+                const csv = exportMonthlyCSV(selectedMonth);
+                const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `月度经营汇总_${selectedMonth}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="btn-secondary flex items-center justify-center gap-2 px-4"
+            >
+              <Download size={16} />
+              导出 CSV
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-gray-500 border-b border-gray-100">
+                <th className="pb-3 font-medium whitespace-nowrap">花材</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">进货数量</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">进货成本</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">制作消耗</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">消耗成本</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">损耗数量</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">损耗金额</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">剩余库存</th>
+                <th className="pb-3 font-medium whitespace-nowrap text-right">剩余价值</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlySummary.map((item) => {
+                const flower = flowers.find((f) => f.id === item.flowerId);
+                return (
+                  <tr key={item.flowerId} className="border-b border-gray-50 hover:bg-gray-50/50">
+                    <td className="py-3 font-medium text-gray-800 whitespace-nowrap">
+                      {flower?.emoji} {item.name}
+                    </td>
+                    <td className="py-3 text-gray-700 text-right">{item.purchaseQuantity} 枝</td>
+                    <td className="py-3 text-gray-700 text-right">¥{item.purchaseCost.toFixed(2)}</td>
+                    <td className="py-3 text-gray-700 text-right">{item.usedQuantity} 枝</td>
+                    <td className="py-3 text-gray-700 text-right">¥{item.usedCost.toFixed(2)}</td>
+                    <td className="py-3 text-gray-700 text-right">{item.wasteQuantity} 枝</td>
+                    <td className="py-3 font-medium text-warm-600 text-right">¥{item.wasteCost.toFixed(2)}</td>
+                    <td className="py-3 text-gray-700 text-right">{item.remainingStock} 枝</td>
+                    <td className="py-3 font-medium text-leaf-600 text-right">
+                      ¥{item.remainingValue.toFixed(2)}
+                    </td>
+                  </tr>
+                );
+              })}
+              <tr className="bg-gray-50 font-medium">
+                <td className="py-3 text-gray-800">合计</td>
+                <td className="py-3 text-right text-gray-700">
+                  {monthlySummary.reduce((s, i) => s + i.purchaseQuantity, 0)} 枝
+                </td>
+                <td className="py-3 text-right text-gray-700">
+                  ¥{monthlySummary.reduce((s, i) => s + i.purchaseCost, 0).toFixed(2)}
+                </td>
+                <td className="py-3 text-right text-gray-700">
+                  {monthlySummary.reduce((s, i) => s + i.usedQuantity, 0)} 枝
+                </td>
+                <td className="py-3 text-right text-gray-700">
+                  ¥{monthlySummary.reduce((s, i) => s + i.usedCost, 0).toFixed(2)}
+                </td>
+                <td className="py-3 text-right text-gray-700">
+                  {monthlySummary.reduce((s, i) => s + i.wasteQuantity, 0)} 枝
+                </td>
+                <td className="py-3 text-right text-warm-600">
+                  ¥{monthlySummary.reduce((s, i) => s + i.wasteCost, 0).toFixed(2)}
+                </td>
+                <td className="py-3 text-right text-gray-700">
+                  {monthlySummary.reduce((s, i) => s + i.remainingStock, 0)} 枝
+                </td>
+                <td className="py-3 text-right text-leaf-600">
+                  ¥{monthlySummary.reduce((s, i) => s + i.remainingValue, 0).toFixed(2)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {monthlySummary.every(
+          (i) =>
+            i.purchaseQuantity === 0 &&
+            i.usedQuantity === 0 &&
+            i.wasteQuantity === 0
+        ) && (
+          <div className="py-8 text-center text-gray-400">该月暂无经营数据</div>
+        )}
+      </div>
     </div>
   );
 }
