@@ -1,7 +1,44 @@
-import { useState } from "react";
-import { Flower2, CheckCircle, AlertCircle, History, Plus, Save, Trash2, Sparkles } from "lucide-react";
+import { useState, useMemo } from "react";
+import {
+  Flower2,
+  CheckCircle,
+  AlertCircle,
+  History,
+  Plus,
+  Save,
+  Trash2,
+  Sparkles,
+  ClipboardList,
+} from "lucide-react";
 import { useFlowerStore } from "@/store/flowerStore";
-import type { BouquetTemplate, BouquetFlower } from "@/types";
+import type { BouquetTemplate, BouquetFlower, PurchaseRecord } from "@/types";
+
+const sortBatchesByFEFO = (batches: PurchaseRecord[]): PurchaseRecord[] => {
+  return [...batches].sort((a, b) => {
+    const expiryCompare = a.expiryDate.localeCompare(b.expiryDate);
+    if (expiryCompare !== 0) return expiryCompare;
+    return a.purchaseDate.localeCompare(b.purchaseDate);
+  });
+};
+
+const simulateFlowerCost = (
+  records: PurchaseRecord[],
+  flowerId: string,
+  quantity: number
+): number => {
+  const batches = sortBatchesByFEFO(
+    records.filter((r) => r.flowerId === flowerId && r.remaining > 0)
+  );
+  let cost = 0;
+  let remaining = quantity;
+  for (const b of batches) {
+    if (remaining <= 0) break;
+    const take = Math.min(b.remaining, remaining);
+    cost += take * b.unitCost;
+    remaining -= take;
+  }
+  return Number(cost.toFixed(2));
+};
 
 type Mode = "template" | "custom";
 
@@ -10,6 +47,8 @@ export default function Bouquet() {
     flowers,
     bouquetTemplates,
     bouquetOrders,
+    customerOrders,
+    purchaseRecords,
     canMakeBouquet,
     canMakeBouquetFromFlowers,
     calculateBouquetCost,
@@ -29,6 +68,15 @@ export default function Bouquet() {
   const [sellPrice, setSellPrice] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
+  const [selectedCustomerOrderId, setSelectedCustomerOrderId] = useState("");
+
+  const pendingOrders = useMemo(
+    () =>
+      customerOrders.filter(
+        (o) => o.status === "pending" || o.status === "confirmed" || o.status === "making"
+      ),
+    [customerOrders]
+  );
 
   const getFlowerEmoji = (flowerId: string) => flowers.find((f) => f.id === flowerId)?.emoji || "🌿";
 
@@ -140,13 +188,18 @@ export default function Bouquet() {
       setMessage({ type: "error", text: "请输入有效的售价（必须大于0）" });
       return;
     }
-    const result = makeBouquet(selectedTemplate.id, Number(sellPrice));
+    const result = makeBouquet(
+      selectedTemplate.id,
+      Number(sellPrice),
+      selectedCustomerOrderId || undefined
+    );
     if (result.success) {
       setMessage({ type: "success", text: "✅ 制作成功！库存已扣减" });
       setTimeout(() => {
         setMessage(null);
         setSelectedTemplate(null);
         setSellPrice("");
+        setSelectedCustomerOrderId("");
       }, 2000);
     } else {
       setMessage({ type: "error", text: result.message });
@@ -166,7 +219,8 @@ export default function Bouquet() {
     const result = makeBouquetFromFlowers(
       customName.trim() || "自定义花束",
       validFlowers,
-      Number(sellPrice)
+      Number(sellPrice),
+      selectedCustomerOrderId || undefined
     );
     if (result.success) {
       setMessage({ type: "success", text: "✅ 制作成功！库存已扣减" });
@@ -175,6 +229,7 @@ export default function Bouquet() {
         setCustomFlowers([]);
         setSellPrice("");
         setCustomName("");
+        setSelectedCustomerOrderId("");
       }, 2000);
     } else {
       setMessage({ type: "error", text: result.message });
@@ -479,7 +534,7 @@ export default function Bouquet() {
                   <p className="text-sm font-medium text-gray-600">花材明细</p>
                   {currentFlowers.map((bf) => {
                     const flower = flowers.find((f) => f.id === bf.flowerId);
-                    const subtotal = (flower?.avgCost || 0) * bf.quantity;
+                    const subtotal = simulateFlowerCost(purchaseRecords, bf.flowerId, bf.quantity);
                     const available = flower?.stock || 0;
                     const isShort = bf.quantity > available;
                     return (
@@ -502,6 +557,29 @@ export default function Bouquet() {
                 </div>
 
                 <div className="space-y-3 mb-4">
+                  {pendingOrders.length > 0 && (
+                    <div>
+                      <label className="label flex items-center gap-1">
+                        <ClipboardList size={14} />
+                        关联订单（可选）
+                      </label>
+                      <select
+                        value={selectedCustomerOrderId}
+                        onChange={(e) => {
+                          setSelectedCustomerOrderId(e.target.value);
+                          setMessage(null);
+                        }}
+                        className="input-field"
+                      >
+                        <option value="">— 不关联订单 —</option>
+                        {pendingOrders.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.customerName} · {o.pickupDate} {o.pickupTime} · ¥{o.totalAmount}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <label className="label">售价（元）</label>
                     <input
@@ -607,21 +685,28 @@ export default function Bouquet() {
                 <tr className="text-left text-sm text-gray-500 border-b border-gray-100">
                   <th className="pb-3 font-medium">日期</th>
                   <th className="pb-3 font-medium">花束</th>
+                  <th className="pb-3 font-medium">关联订单</th>
                   <th className="pb-3 font-medium">成本</th>
                   <th className="pb-3 font-medium">售价</th>
                   <th className="pb-3 font-medium">利润</th>
                 </tr>
               </thead>
               <tbody>
-                {bouquetOrders.map((o) => (
-                  <tr key={o.id} className="border-b border-gray-50">
-                    <td className="py-3 text-gray-600 text-sm">{o.date}</td>
-                    <td className="py-3 font-medium text-gray-800">{o.templateName}</td>
-                    <td className="py-3 text-gray-600">¥{o.actualCost.toFixed(2)}</td>
-                    <td className="py-3 text-gray-800">¥{o.sellPrice.toFixed(2)}</td>
-                    <td className="py-3 font-medium text-leaf-600">+¥{o.profit.toFixed(2)}</td>
-                  </tr>
-                ))}
+                {bouquetOrders.map((o) => {
+                  const co = customerOrders.find((x) => x.id === o.customerOrderId);
+                  return (
+                    <tr key={o.id} className="border-b border-gray-50">
+                      <td className="py-3 text-gray-600 text-sm">{o.date}</td>
+                      <td className="py-3 font-medium text-gray-800">{o.templateName}</td>
+                      <td className="py-3 text-sm text-gray-500">
+                        {co ? `${co.customerName} · ${co.pickupDate}` : "—"}
+                      </td>
+                      <td className="py-3 text-gray-600">¥{o.actualCost.toFixed(2)}</td>
+                      <td className="py-3 text-gray-800">¥{o.sellPrice.toFixed(2)}</td>
+                      <td className="py-3 font-medium text-leaf-600">+¥{o.profit.toFixed(2)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

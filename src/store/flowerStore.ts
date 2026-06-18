@@ -7,10 +7,15 @@ import {
   BouquetOrder,
   WasteRecord,
   MonthlyFlowerSummary,
+  CustomerOrder,
+  CustomerOrderStatus,
+  SupplierSummary,
+  RestockSuggestion,
   INITIAL_FLOWERS,
   INITIAL_BOUQUET_TEMPLATES,
   BouquetFlowerUsed,
   BouquetFlower,
+  DEFAULT_SHELF_LIFE_DAYS,
 } from "@/types";
 
 interface FlowerStore {
@@ -19,6 +24,7 @@ interface FlowerStore {
   bouquetTemplates: BouquetTemplate[];
   bouquetOrders: BouquetOrder[];
   wasteRecords: WasteRecord[];
+  customerOrders: CustomerOrder[];
 
   addPurchase: (
     flowerId: string,
@@ -26,9 +32,14 @@ interface FlowerStore {
     unitCost: number,
     supplier: string,
     purchaseDate: string,
+    expiryDate: string,
     remark: string
   ) => boolean;
   getFlowerBatches: (flowerId: string) => PurchaseRecord[];
+  getExpiringBatches: (daysThreshold?: number) => PurchaseRecord[];
+  calculateFlowerRemainingValue: (flowerId: string) => number;
+  calculateTotalRemainingValue: () => number;
+
   addCustomTemplate: (
     name: string,
     description: string,
@@ -46,27 +57,39 @@ interface FlowerStore {
   };
   calculateBouquetCost: (templateId: string) => number;
   calculateBouquetCostFromFlowers: (flowers: BouquetFlower[]) => number;
-  makeBouquet: (templateId: string, sellPrice: number) => {
-    success: boolean;
-    message: string;
-  };
+  makeBouquet: (
+    templateId: string,
+    sellPrice: number,
+    customerOrderId?: string
+  ) => { success: boolean; message: string };
   makeBouquetFromFlowers: (
     templateName: string,
     flowers: BouquetFlower[],
-    sellPrice: number
-  ) => {
-    success: boolean;
-    message: string;
-  };
+    sellPrice: number,
+    customerOrderId?: string
+  ) => { success: boolean; message: string };
+
   addWaste: (
     flowerId: string,
     quantity: number,
     reason: string
-  ) => {
-    success: boolean;
-    message: string;
-  };
+  ) => { success: boolean; message: string };
   getMaxWasteQuantity: (flowerId: string) => number;
+
+  addCustomerOrder: (order: Omit<CustomerOrder, "id" | "createdAt" | "updatedAt" | "status"> & { status?: CustomerOrderStatus }) => string | null;
+  updateCustomerOrder: (id: string, patch: Partial<CustomerOrder>) => boolean;
+  updateCustomerOrderStatus: (id: string, status: CustomerOrderStatus) => boolean;
+  deleteCustomerOrder: (id: string) => boolean;
+  getCustomerOrderById: (id: string) => CustomerOrder | undefined;
+  getCustomerOrdersByDate: (date: string) => CustomerOrder[];
+  getBouquetOrdersByCustomerOrderId: (customerOrderId: string) => BouquetOrder[];
+  getCustomerOrderProfit: (customerOrderId: string) => { cost: number; revenue: number; profit: number };
+
+  getSupplierSummary: (yearMonth?: string) => SupplierSummary[];
+  exportSupplierCSV: (yearMonth?: string) => string;
+
+  getRestockSuggestions: () => RestockSuggestion[];
+
   getMonthlySummary: (yearMonth?: string) => MonthlyFlowerSummary[];
   exportMonthlyCSV: (yearMonth?: string) => string;
 
@@ -85,15 +108,63 @@ interface FlowerStore {
 
 const generateId = () => Math.random().toString(36).substring(2, 11);
 const today = () => new Date().toISOString().split("T")[0];
+const nowISO = () => new Date().toISOString();
+
+const addDays = (dateStr: string, days: number): string => {
+  const d = new Date(dateStr);
+  d.setDate(d.getDate() + days);
+  return d.toISOString().split("T")[0];
+};
+
+const diffDays = (from: string, to: string): number => {
+  const a = new Date(from);
+  const b = new Date(to);
+  return Math.round((b.getTime() - a.getTime()) / (1000 * 60 * 60 * 24));
+};
+
+const sortBatchesByFEFO = (batches: PurchaseRecord[]): PurchaseRecord[] => {
+  return [...batches].sort((a, b) => {
+    const expiryCompare = a.expiryDate.localeCompare(b.expiryDate);
+    if (expiryCompare !== 0) return expiryCompare;
+    return a.purchaseDate.localeCompare(b.purchaseDate);
+  });
+};
+
+const simulateConsumeFromBatches = (
+  records: PurchaseRecord[],
+  flowerId: string,
+  quantity: number
+): { consumed: { quantity: number; unitCost: number }[]; canFullyConsume: boolean } => {
+  const batches = sortBatchesByFEFO(
+    records.filter((r) => r.flowerId === flowerId && r.remaining > 0)
+  );
+
+  const consumed: { quantity: number; unitCost: number }[] = [];
+  let remainingToConsume = quantity;
+
+  for (const batch of batches) {
+    if (remainingToConsume <= 0) break;
+    const take = Math.min(batch.remaining, remainingToConsume);
+    if (take > 0) {
+      consumed.push({ quantity: take, unitCost: batch.unitCost });
+      remainingToConsume -= take;
+    }
+  }
+
+  return { consumed, canFullyConsume: remainingToConsume <= 0 };
+};
 
 const consumeFromBatches = (
   records: PurchaseRecord[],
   flowerId: string,
   quantity: number
-): { updatedRecords: PurchaseRecord[]; consumed: { quantity: number; unitCost: number }[] } => {
-  const batches = records
-    .filter((r) => r.flowerId === flowerId && r.remaining > 0)
-    .sort((a, b) => a.purchaseDate.localeCompare(b.purchaseDate));
+): {
+  updatedRecords: PurchaseRecord[];
+  consumed: { quantity: number; unitCost: number }[];
+} => {
+  const batches = sortBatchesByFEFO(
+    records.filter((r) => r.flowerId === flowerId && r.remaining > 0)
+  );
 
   const consumed: { quantity: number; unitCost: number }[] = [];
   let remainingToConsume = quantity;
@@ -101,12 +172,10 @@ const consumeFromBatches = (
 
   for (const batch of batches) {
     if (remainingToConsume <= 0) break;
-
     const take = Math.min(batch.remaining, remainingToConsume);
     if (take > 0) {
       consumed.push({ quantity: take, unitCost: batch.unitCost });
       remainingToConsume -= take;
-
       const idx = updatedRecords.findIndex((r) => r.id === batch.id);
       if (idx !== -1) {
         updatedRecords[idx] = { ...updatedRecords[idx], remaining: batch.remaining - take };
@@ -117,6 +186,23 @@ const consumeFromBatches = (
   return { updatedRecords, consumed };
 };
 
+const recalcFlowerStockFromBatches = (
+  flowerId: string,
+  records: PurchaseRecord[]
+): { stock: number; totalCost: number; avgCost: number } => {
+  let stock = 0;
+  let totalCost = 0;
+  for (const r of records) {
+    if (r.flowerId === flowerId && r.remaining > 0) {
+      stock += r.remaining;
+      totalCost += r.remaining * r.unitCost;
+    }
+  }
+  totalCost = Number(totalCost.toFixed(2));
+  const avgCost = stock > 0 ? Number((totalCost / stock).toFixed(2)) : 0;
+  return { stock, totalCost, avgCost };
+};
+
 export const useFlowerStore = create<FlowerStore>()(
   persist(
     (set, get) => ({
@@ -125,11 +211,15 @@ export const useFlowerStore = create<FlowerStore>()(
       bouquetTemplates: INITIAL_BOUQUET_TEMPLATES,
       bouquetOrders: [],
       wasteRecords: [],
+      customerOrders: [],
 
-      addPurchase: (flowerId, quantity, unitCost, supplier, purchaseDate, remark) => {
+      addPurchase: (flowerId, quantity, unitCost, supplier, purchaseDate, expiryDate, remark) => {
         if (quantity <= 0 || unitCost < 0) {
           return false;
         }
+        const actualPurchaseDate = purchaseDate || today();
+        const actualExpiryDate =
+          expiryDate || addDays(actualPurchaseDate, DEFAULT_SHELF_LIFE_DAYS[flowerId] || 7);
         const totalCost = Number((quantity * unitCost).toFixed(2));
         const record: PurchaseRecord = {
           id: generateId(),
@@ -139,34 +229,58 @@ export const useFlowerStore = create<FlowerStore>()(
           totalCost,
           remaining: quantity,
           date: today(),
-          purchaseDate: purchaseDate || today(),
+          purchaseDate: actualPurchaseDate,
+          expiryDate: actualExpiryDate,
           supplier: supplier || "—",
           remark: remark || "",
         };
         set((state) => {
+          const newPurchaseRecords = [record, ...state.purchaseRecords];
           const flowers = state.flowers.map((f) => {
             if (f.id === flowerId) {
-              const newStock = f.stock + quantity;
-              const newTotalCost = f.totalCost + totalCost;
-              const newAvgCost = newStock > 0 ? newTotalCost / newStock : 0;
-              return {
-                ...f,
-                stock: newStock,
-                totalCost: Number(newTotalCost.toFixed(2)),
-                avgCost: Number(newAvgCost.toFixed(2)),
-              };
+              const recalc = recalcFlowerStockFromBatches(flowerId, newPurchaseRecords);
+              return { ...f, ...recalc };
             }
             return f;
           });
-          return { flowers, purchaseRecords: [record, ...state.purchaseRecords] };
+          return { flowers, purchaseRecords: newPurchaseRecords };
         });
         return true;
       },
 
       getFlowerBatches: (flowerId) => {
-        return get()
-          .purchaseRecords.filter((r) => r.flowerId === flowerId)
-          .sort((a, b) => b.purchaseDate.localeCompare(a.purchaseDate));
+        return sortBatchesByFEFO(
+          get().purchaseRecords.filter((r) => r.flowerId === flowerId)
+        ).reverse();
+      },
+
+      getExpiringBatches: (daysThreshold = 2) => {
+        const todayStr = today();
+        return sortBatchesByFEFO(
+          get().purchaseRecords.filter((r) => {
+            if (r.remaining <= 0) return false;
+            const daysToExpiry = diffDays(todayStr, r.expiryDate);
+            return daysToExpiry <= daysThreshold;
+          })
+        );
+      },
+
+      calculateFlowerRemainingValue: (flowerId) => {
+        let value = 0;
+        for (const r of get().purchaseRecords) {
+          if (r.flowerId === flowerId && r.remaining > 0) {
+            value += r.remaining * r.unitCost;
+          }
+        }
+        return Number(value.toFixed(2));
+      },
+
+      calculateTotalRemainingValue: () => {
+        let value = 0;
+        for (const r of get().purchaseRecords) {
+          if (r.remaining > 0) value += r.remaining * r.unitCost;
+        }
+        return Number(value.toFixed(2));
       },
 
       addCustomTemplate: (name, description, suggestedPrice, flowers) => {
@@ -222,22 +336,31 @@ export const useFlowerStore = create<FlowerStore>()(
       calculateBouquetCostFromFlowers: (flowers) => {
         let cost = 0;
         for (const bf of flowers) {
-          const flower = get().flowers.find((f) => f.id === bf.flowerId);
-          if (flower) cost += flower.avgCost * bf.quantity;
+          const { consumed } = simulateConsumeFromBatches(
+            get().purchaseRecords,
+            bf.flowerId,
+            bf.quantity
+          );
+          for (const c of consumed) cost += c.quantity * c.unitCost;
         }
         return Number(cost.toFixed(2));
       },
 
-      makeBouquet: (templateId, sellPrice) => {
+      makeBouquet: (templateId, sellPrice, customerOrderId) => {
         if (sellPrice <= 0 || isNaN(sellPrice)) {
           return { success: false, message: "售价必须大于0" };
         }
         const template = get().bouquetTemplates.find((t) => t.id === templateId);
         if (!template) return { success: false, message: "花束样式不存在" };
-        return get().makeBouquetFromFlowers(template.name, template.flowers, sellPrice);
+        return get().makeBouquetFromFlowers(
+          template.name,
+          template.flowers,
+          sellPrice,
+          customerOrderId
+        );
       },
 
-      makeBouquetFromFlowers: (templateName, flowers, sellPrice) => {
+      makeBouquetFromFlowers: (templateName, flowers, sellPrice, customerOrderId) => {
         if (sellPrice <= 0 || isNaN(sellPrice)) {
           return { success: false, message: "售价必须大于0" };
         }
@@ -284,15 +407,15 @@ export const useFlowerStore = create<FlowerStore>()(
         const profit = Number((sellPrice - actualCost).toFixed(2));
 
         set((state) => {
+          const affectedFlowerIds = flowers.map((bf) => bf.flowerId);
           const flowersList = state.flowers.map((f) => {
-            const needed = flowers.find((bf) => bf.flowerId === f.id);
-            if (needed) {
-              const newStock = f.stock - needed.quantity;
-              const newTotalCost = Number((f.avgCost * newStock).toFixed(2));
-              return { ...f, stock: newStock, totalCost: newTotalCost };
+            if (affectedFlowerIds.includes(f.id)) {
+              const recalc = recalcFlowerStockFromBatches(f.id, purchaseRecords);
+              return { ...f, ...recalc };
             }
             return f;
           });
+
           const order: BouquetOrder = {
             id: generateId(),
             templateId: "custom-one-time",
@@ -301,12 +424,22 @@ export const useFlowerStore = create<FlowerStore>()(
             sellPrice,
             profit,
             flowersUsed,
+            customerOrderId,
             date: today(),
           };
+
+          const customerOrders = state.customerOrders.map((co) => {
+            if (customerOrderId && co.id === customerOrderId && co.status !== "delivered") {
+              return { ...co, status: "making" as CustomerOrderStatus, updatedAt: nowISO() };
+            }
+            return co;
+          });
+
           return {
             flowers: flowersList,
             purchaseRecords,
             bouquetOrders: [order, ...state.bouquetOrders],
+            customerOrders,
           };
         });
         return { success: true, message: "制作成功" };
@@ -328,9 +461,7 @@ export const useFlowerStore = create<FlowerStore>()(
         purchaseRecords = updatedRecords;
 
         let totalCost = 0;
-        for (const c of consumed) {
-          totalCost += c.quantity * c.unitCost;
-        }
+        for (const c of consumed) totalCost += c.quantity * c.unitCost;
         totalCost = Number(totalCost.toFixed(2));
         const unitCost = quantity > 0 ? totalCost / quantity : flower.avgCost;
 
@@ -347,9 +478,8 @@ export const useFlowerStore = create<FlowerStore>()(
         set((state) => {
           const flowersList = state.flowers.map((f) => {
             if (f.id === flowerId) {
-              const newStock = f.stock - quantity;
-              const newTotalCost = Number((f.avgCost * newStock).toFixed(2));
-              return { ...f, stock: newStock, totalCost: newTotalCost };
+              const recalc = recalcFlowerStockFromBatches(flowerId, purchaseRecords);
+              return { ...f, ...recalc };
             }
             return f;
           });
@@ -367,9 +497,184 @@ export const useFlowerStore = create<FlowerStore>()(
         return flower?.stock || 0;
       },
 
+      addCustomerOrder: (order) => {
+        if (!order.customerName.trim() || !order.phone.trim()) {
+          return null;
+        }
+        const newOrder: CustomerOrder = {
+          id: generateId(),
+          customerName: order.customerName.trim(),
+          phone: order.phone.trim(),
+          pickupDate: order.pickupDate || today(),
+          pickupTime: order.pickupTime || "10:00",
+          deposit: Math.max(0, order.deposit || 0),
+          finalPayment: Math.max(0, order.finalPayment || 0),
+          totalAmount: Math.max(0, order.totalAmount || (order.deposit || 0) + (order.finalPayment || 0)),
+          status: order.status || "pending",
+          note: order.note || "",
+          createdAt: nowISO(),
+          updatedAt: nowISO(),
+        };
+        set((state) => ({ customerOrders: [newOrder, ...state.customerOrders] }));
+        return newOrder.id;
+      },
+
+      updateCustomerOrder: (id, patch) => {
+        const existing = get().customerOrders.find((o) => o.id === id);
+        if (!existing) return false;
+        set((state) => ({
+          customerOrders: state.customerOrders.map((o) =>
+            o.id === id ? { ...o, ...patch, updatedAt: nowISO() } : o
+          ),
+        }));
+        return true;
+      },
+
+      updateCustomerOrderStatus: (id, status) => {
+        return get().updateCustomerOrder(id, { status });
+      },
+
+      deleteCustomerOrder: (id) => {
+        const existing = get().customerOrders.find((o) => o.id === id);
+        if (!existing) return false;
+        set((state) => ({ customerOrders: state.customerOrders.filter((o) => o.id !== id) }));
+        return true;
+      },
+
+      getCustomerOrderById: (id) => {
+        return get().customerOrders.find((o) => o.id === id);
+      },
+
+      getCustomerOrdersByDate: (date) => {
+        return get().customerOrders.filter((o) => o.pickupDate === date);
+      },
+
+      getBouquetOrdersByCustomerOrderId: (customerOrderId) => {
+        return get().bouquetOrders.filter((o) => o.customerOrderId === customerOrderId);
+      },
+
+      getCustomerOrderProfit: (customerOrderId) => {
+        const related = get().getBouquetOrdersByCustomerOrderId(customerOrderId);
+        let cost = 0;
+        let revenue = 0;
+        for (const r of related) {
+          cost += r.actualCost;
+          revenue += r.sellPrice;
+        }
+        return {
+          cost: Number(cost.toFixed(2)),
+          revenue: Number(revenue.toFixed(2)),
+          profit: Number((revenue - cost).toFixed(2)),
+        };
+      },
+
+      getSupplierSummary: (yearMonth) => {
+        const now = new Date();
+        const targetMonth =
+          yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const map = new Map<string, SupplierSummary>();
+
+        for (const p of get().purchaseRecords) {
+          if (!p.purchaseDate.startsWith(targetMonth)) continue;
+          const key = p.supplier;
+          if (!map.has(key)) {
+            map.set(key, { supplier: key, flowers: [], totalQuantity: 0, totalCost: 0 });
+          }
+          const s = map.get(key)!;
+          const existingFlower = s.flowers.find((f) => f.flowerId === p.flowerId);
+          const flowerName = get().flowers.find((f) => f.id === p.flowerId)?.name || p.flowerId;
+          if (existingFlower) {
+            existingFlower.quantity += p.quantity;
+            existingFlower.totalCost = Number((existingFlower.totalCost + p.totalCost).toFixed(2));
+          } else {
+            s.flowers.push({
+              flowerId: p.flowerId,
+              flowerName,
+              quantity: p.quantity,
+              totalCost: p.totalCost,
+            });
+          }
+          s.totalQuantity += p.quantity;
+          s.totalCost = Number((s.totalCost + p.totalCost).toFixed(2));
+        }
+
+        return Array.from(map.values()).sort((a, b) => b.totalCost - a.totalCost);
+      },
+
+      exportSupplierCSV: (yearMonth) => {
+        const summary = get().getSupplierSummary(yearMonth);
+        const now = new Date();
+        const targetMonth =
+          yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const headers = ["供应商", "花材", "数量(枝)", "金额(元)"];
+        const lines: string[] = [`花语轩 ${targetMonth} 供应商对账单`, "", headers.join(",")];
+        let grandTotal = 0;
+        for (const s of summary) {
+          for (const f of s.flowers) {
+            lines.push([s.supplier, f.flowerName, f.quantity, f.totalCost.toFixed(2)].join(","));
+          }
+          lines.push([`${s.supplier} 小计`, "", s.totalQuantity, s.totalCost.toFixed(2)].join(","));
+          lines.push("");
+          grandTotal += s.totalCost;
+        }
+        lines.push(["合计", "", "", grandTotal.toFixed(2)].join(","));
+        return lines.join("\n");
+      },
+
+      getRestockSuggestions: () => {
+        const suggestions: RestockSuggestion[] = [];
+        const now = new Date();
+        const daysWindow = 14;
+        const startDate = new Date(now);
+        startDate.setDate(now.getDate() - daysWindow + 1);
+        const startStr = startDate.toISOString().split("T")[0];
+
+        const usageMap = new Map<string, number>();
+        for (const o of get().bouquetOrders) {
+          if (o.date >= startStr) {
+            for (const fu of o.flowersUsed) {
+              usageMap.set(fu.flowerId, (usageMap.get(fu.flowerId) || 0) + fu.quantity);
+            }
+          }
+        }
+        for (const w of get().wasteRecords) {
+          if (w.date >= startStr) {
+            usageMap.set(w.flowerId, (usageMap.get(w.flowerId) || 0) + w.quantity);
+          }
+        }
+
+        for (const flower of get().flowers) {
+          const totalUsage = usageMap.get(flower.id) || 0;
+          const avgDailyUsage = Number((totalUsage / daysWindow).toFixed(2));
+          const daysLeft = avgDailyUsage > 0 ? Math.floor(flower.stock / avgDailyUsage) : 999;
+          const suggestedQuantity =
+            avgDailyUsage > 0
+              ? Math.max(flower.lowThreshold, Math.ceil(avgDailyUsage * 7) - flower.stock)
+              : flower.lowThreshold;
+          const urgent = flower.stock <= flower.lowThreshold || daysLeft <= 3;
+          suggestions.push({
+            flowerId: flower.id,
+            flowerName: flower.name,
+            emoji: flower.emoji,
+            currentStock: flower.stock,
+            avgDailyUsage,
+            daysLeft,
+            suggestedQuantity: Math.max(0, suggestedQuantity),
+            urgent,
+          });
+        }
+
+        return suggestions.sort((a, b) => {
+          if (a.urgent && !b.urgent) return -1;
+          if (!a.urgent && b.urgent) return 1;
+          return a.daysLeft - b.daysLeft;
+        });
+      },
+
       getMonthlySummary: (yearMonth) => {
         const now = new Date();
-        const targetMonth = yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const targetMonth =
+          yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
         const summaries: Map<string, MonthlyFlowerSummary> = new Map();
 
@@ -385,7 +690,7 @@ export const useFlowerStore = create<FlowerStore>()(
             wasteQuantity: 0,
             wasteCost: 0,
             remainingStock: flower.stock,
-            remainingValue: flower.totalCost,
+            remainingValue: 0,
           });
         }
 
@@ -421,13 +726,18 @@ export const useFlowerStore = create<FlowerStore>()(
           }
         }
 
+        for (const s of summaries.values()) {
+          s.remainingValue = get().calculateFlowerRemainingValue(s.flowerId);
+        }
+
         return Array.from(summaries.values());
       },
 
       exportMonthlyCSV: (yearMonth) => {
         const summary = get().getMonthlySummary(yearMonth);
         const now = new Date();
-        const targetMonth = yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+        const targetMonth =
+          yearMonth || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
         const headers = [
           "花材",
@@ -554,7 +864,11 @@ export const useFlowerStore = create<FlowerStore>()(
 
         for (const w of get().wasteRecords) {
           if (w.date.startsWith(month)) {
-            const existing = wasteMap.get(w.flowerId) || { quantity: 0, cost: 0, name: w.flowerName };
+            const existing = wasteMap.get(w.flowerId) || {
+              quantity: 0,
+              cost: 0,
+              name: w.flowerName,
+            };
             wasteMap.set(w.flowerId, {
               quantity: existing.quantity + w.quantity,
               cost: Number((existing.cost + w.totalCost).toFixed(2)),
@@ -585,7 +899,9 @@ export const useFlowerStore = create<FlowerStore>()(
           const weekEndStr = weekEnd.toISOString().split("T")[0];
           const weekLabel = `${weekStart.getMonth() + 1}/${weekStart.getDate()}-${weekEnd.getMonth() + 1}/${weekEnd.getDate()}`;
 
-          const orders = get().bouquetOrders.filter((o) => o.date >= weekStartStr && o.date <= weekEndStr).length;
+          const orders = get().bouquetOrders.filter(
+            (o) => o.date >= weekStartStr && o.date <= weekEndStr
+          ).length;
           const wasteCost = get()
             .wasteRecords.filter((w) => w.date >= weekStartStr && w.date <= weekEndStr)
             .reduce((sum, w) => sum + w.totalCost, 0);
@@ -598,6 +914,21 @@ export const useFlowerStore = create<FlowerStore>()(
     }),
     {
       name: "flower-shop-storage",
+      version: 2,
+      migrate: (persistedState: any, version) => {
+        if (version < 2) {
+          const records: PurchaseRecord[] = persistedState.purchaseRecords || [];
+          const todayStr = today();
+          records.forEach((r: any) => {
+            if (!r.expiryDate) {
+              const shelfLife = DEFAULT_SHELF_LIFE_DAYS[r.flowerId] || 7;
+              r.expiryDate = addDays(r.purchaseDate || r.date || todayStr, shelfLife);
+            }
+          });
+          if (!persistedState.customerOrders) persistedState.customerOrders = [];
+        }
+        return persistedState;
+      },
     }
   )
 );

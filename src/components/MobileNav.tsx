@@ -1,12 +1,12 @@
 import { NavLink } from "react-router-dom";
-import { LayoutDashboard, Package, Flower2, Trash2, BarChart3 } from "lucide-react";
+import { LayoutDashboard, ClipboardList, Package, Flower2, Trash2 } from "lucide-react";
 
 const menuItems = [
-  { path: "/", label: "仪表盘", icon: LayoutDashboard },
+  { path: "/", label: "首页", icon: LayoutDashboard },
+  { path: "/orders", label: "订单", icon: ClipboardList },
   { path: "/inventory", label: "库存", icon: Package },
   { path: "/bouquet", label: "花束", icon: Flower2 },
   { path: "/waste", label: "损耗", icon: Trash2 },
-  { path: "/statistics", label: "统计", icon: BarChart3 },
 ];
 
 export default function MobileNav() {

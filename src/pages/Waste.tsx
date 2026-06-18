@@ -1,12 +1,47 @@
 import { useState, useEffect } from "react";
 import { Trash2, AlertTriangle, History, Info } from "lucide-react";
 import { useFlowerStore } from "@/store/flowerStore";
+import type { PurchaseRecord } from "@/types";
 
 const WASTE_REASONS = ["蔫了", "不新鲜", "碰伤", "过期", "其他"];
 
+const sortBatchesByFEFO = (batches: PurchaseRecord[]): PurchaseRecord[] => {
+  return [...batches].sort((a, b) => {
+    const expiryCompare = a.expiryDate.localeCompare(b.expiryDate);
+    if (expiryCompare !== 0) return expiryCompare;
+    return a.purchaseDate.localeCompare(b.purchaseDate);
+  });
+};
+
+const simulateWasteCost = (
+  records: PurchaseRecord[],
+  flowerId: string,
+  quantity: number
+): number => {
+  const batches = sortBatchesByFEFO(
+    records.filter((r) => r.flowerId === flowerId && r.remaining > 0)
+  );
+  let cost = 0;
+  let remaining = quantity;
+  for (const b of batches) {
+    if (remaining <= 0) break;
+    const take = Math.min(b.remaining, remaining);
+    cost += take * b.unitCost;
+    remaining -= take;
+  }
+  return Number(cost.toFixed(2));
+};
+
 export default function Waste() {
-  const { flowers, wasteRecords, addWaste, getMonthWasteCost, getTodayWasteCost, getMaxWasteQuantity } =
-    useFlowerStore();
+  const {
+    flowers,
+    wasteRecords,
+    purchaseRecords,
+    addWaste,
+    getMonthWasteCost,
+    getTodayWasteCost,
+    getMaxWasteQuantity,
+  } = useFlowerStore();
   const [selectedFlower, setSelectedFlower] = useState(flowers[0]?.id || "");
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState(WASTE_REASONS[0]);
@@ -54,9 +89,9 @@ export default function Waste() {
 
   const todayWaste = getTodayWasteCost();
   const monthWaste = getMonthWasteCost();
-  const unitCost = currentFlower?.avgCost || 0;
   const numQuantity = Number(quantity) || 0;
-  const estimatedCost = numQuantity > 0 ? numQuantity * unitCost : 0;
+  const estimatedCost =
+    numQuantity > 0 ? simulateWasteCost(purchaseRecords, selectedFlower, numQuantity) : 0;
   const isOverStock = numQuantity > maxQuantity;
   const isValidQuantity = numQuantity > 0 && numQuantity <= maxQuantity;
 

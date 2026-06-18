@@ -18,6 +18,7 @@ export interface PurchaseRecord {
   remaining: number;
   date: string;
   purchaseDate: string;
+  expiryDate: string;
   supplier: string;
   remark: string;
 }
@@ -43,6 +44,23 @@ export interface BouquetFlowerUsed {
   unitCost: number;
 }
 
+export type CustomerOrderStatus = "pending" | "confirmed" | "making" | "ready" | "delivered" | "cancelled";
+
+export interface CustomerOrder {
+  id: string;
+  customerName: string;
+  phone: string;
+  pickupDate: string;
+  pickupTime: string;
+  deposit: number;
+  finalPayment: number;
+  totalAmount: number;
+  status: CustomerOrderStatus;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BouquetOrder {
   id: string;
   templateId: string;
@@ -51,6 +69,7 @@ export interface BouquetOrder {
   sellPrice: number;
   profit: number;
   flowersUsed: BouquetFlowerUsed[];
+  customerOrderId?: string;
   date: string;
 }
 
@@ -79,6 +98,24 @@ export interface MonthlyFlowerSummary {
   remainingValue: number;
 }
 
+export interface SupplierSummary {
+  supplier: string;
+  flowers: { flowerId: string; flowerName: string; quantity: number; totalCost: number }[];
+  totalQuantity: number;
+  totalCost: number;
+}
+
+export interface RestockSuggestion {
+  flowerId: string;
+  flowerName: string;
+  emoji: string;
+  currentStock: number;
+  avgDailyUsage: number;
+  daysLeft: number;
+  suggestedQuantity: number;
+  urgent: boolean;
+}
+
 export const INITIAL_FLOWERS: Flower[] = [
   { id: "rose", name: "玫瑰", emoji: "🌹", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 20, color: "#E8B4B8" },
   { id: "lily", name: "百合", emoji: "🌸", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 10, color: "#F5E6D3" },
@@ -86,6 +123,32 @@ export const INITIAL_FLOWERS: Flower[] = [
   { id: "sunflower", name: "向日葵", emoji: "🌻", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 10, color: "#FFD93D" },
   { id: "eustoma", name: "洋桔梗", emoji: "💐", stock: 0, avgCost: 0, totalCost: 0, lowThreshold: 15, color: "#C9B1FF" },
 ];
+
+export const DEFAULT_SHELF_LIFE_DAYS: Record<string, number> = {
+  rose: 7,
+  lily: 10,
+  carnation: 14,
+  sunflower: 8,
+  eustoma: 10,
+};
+
+export const CUSTOMER_ORDER_STATUS_LABELS: Record<CustomerOrderStatus, string> = {
+  pending: "待确认",
+  confirmed: "已确认",
+  making: "制作中",
+  ready: "待取花",
+  delivered: "已交付",
+  cancelled: "已取消",
+};
+
+export const CUSTOMER_ORDER_STATUS_COLORS: Record<CustomerOrderStatus, string> = {
+  pending: "bg-gray-100 text-gray-600",
+  confirmed: "bg-blue-100 text-blue-600",
+  making: "bg-purple-100 text-purple-600",
+  ready: "bg-leaf-100 text-leaf-600",
+  delivered: "bg-rose-100 text-rose-600",
+  cancelled: "bg-warm-300/40 text-warm-700",
+};
 
 export const INITIAL_BOUQUET_TEMPLATES: BouquetTemplate[] = [
   {
