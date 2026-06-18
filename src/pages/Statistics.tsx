@@ -1,0 +1,269 @@
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  LineChart,
+  Line,
+  Legend,
+} from "recharts";
+import { BarChart3, TrendingDown, TrendingUp } from "lucide-react";
+import { useFlowerStore } from "@/store/flowerStore";
+import { useMemo } from "react";
+
+const COLORS = ["#E8B4B8", "#F5E6D3", "#FFB5B5", "#FFD93D", "#C9B1FF"];
+
+export default function Statistics() {
+  const { getWeeklyFlowerUsage, getMonthlyWasteByFlower, getWeeklyTrend, flowers } = useFlowerStore();
+
+  const weeklyUsage = getWeeklyFlowerUsage();
+  const monthlyWaste = getMonthlyWasteByFlower();
+  const weeklyTrend = getWeeklyTrend();
+
+  const usageChartData = useMemo(() => {
+    if (weeklyUsage.length === 0) {
+      return flowers.map((f) => ({ name: f.name, quantity: 0, color: f.color }));
+    }
+    return weeklyUsage.map((u) => {
+      const flower = flowers.find((f) => f.id === u.flowerId);
+      return { name: u.name, quantity: u.quantity, color: flower?.color || "#ccc" };
+    });
+  }, [weeklyUsage, flowers]);
+
+  const wasteChartData = useMemo(() => {
+    if (monthlyWaste.length === 0) {
+      return flowers.map((f, i) => ({ name: f.name, value: 0, fill: COLORS[i % COLORS.length] }));
+    }
+    return monthlyWaste.map((w, i) => ({
+      name: w.name,
+      value: w.cost,
+      quantity: w.quantity,
+      fill: COLORS[i % COLORS.length],
+    }));
+  }, [monthlyWaste, flowers]);
+
+  const totalMonthWaste = monthlyWaste.reduce((sum, w) => sum + w.cost, 0);
+  const totalWeeklyUsage = weeklyUsage.reduce((sum, u) => sum + u.quantity, 0);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="page-title">数据统计</h1>
+        <p className="text-gray-500 mt-1">查看销售排行、损耗情况和经营趋势</p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="card bg-gradient-to-br from-leaf-50 to-leaf-100/50 border-leaf-100">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-gray-500">本周花材使用量</p>
+              <p className="text-2xl font-bold text-leaf-600 mt-1">{totalWeeklyUsage} 枝</p>
+            </div>
+            <TrendingUp className="text-leaf-500" size={28} />
+          </div>
+        </div>
+        <div className="card bg-gradient-to-br from-warm-300/20 to-warm-300/10 border-warm-300/50">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-gray-500">本月损耗金额</p>
+              <p className="text-2xl font-bold text-warm-600 mt-1">¥{totalMonthWaste.toFixed(2)}</p>
+            </div>
+            <TrendingDown className="text-warm-500" size={28} />
+          </div>
+        </div>
+        <div className="card bg-gradient-to-br from-rose-50 to-rose-100/50 border-rose-100">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-gray-500">近4周制作花束</p>
+              <p className="text-2xl font-bold text-rose-500 mt-1">
+                {weeklyTrend.reduce((sum, w) => sum + w.orders, 0)} 束
+              </p>
+            </div>
+            <BarChart3 className="text-rose-400" size={28} />
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="card">
+          <h2 className="font-serif text-lg font-semibold text-gray-800 mb-4">本周花材使用排行</h2>
+          <p className="text-sm text-gray-400 mb-4">近7天各花材使用量（枝）</p>
+          {totalWeeklyUsage === 0 ? (
+            <div className="h-64 flex items-center justify-center text-gray-400">暂无数据，制作花束后可见</div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={usageChartData} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="#F5E6D3" />
+                  <XAxis type="number" tick={{ fill: "#999", fontSize: 12 }} />
+                  <YAxis type="category" dataKey="name" tick={{ fill: "#666", fontSize: 12 }} width={60} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#fff",
+                      border: "1px solid #F5D5CE",
+                      borderRadius: "12px",
+                    }}
+                    formatter={(value: number) => [`${value} 枝`, "使用量"]}
+                  />
+                  <Bar dataKey="quantity" radius={[0, 8, 8, 0]}>
+                    {usageChartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          {weeklyUsage.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-gray-100">
+              <p className="text-sm font-medium text-leaf-600">
+                🏆 本周销量冠军：{weeklyUsage[0]?.name}，共使用 {weeklyUsage[0]?.quantity} 枝
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h2 className="font-serif text-lg font-semibold text-gray-800 mb-4">本月损耗分布</h2>
+          <p className="text-sm text-gray-400 mb-4">各花材损耗金额占比</p>
+          {totalMonthWaste === 0 ? (
+            <div className="h-64 flex items-center justify-center text-gray-400">暂无数据，登记损耗后可见</div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={wasteChartData}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={50}
+                    outerRadius={80}
+                    paddingAngle={3}
+                    dataKey="value"
+                  >
+                    {wasteChartData.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.fill} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#fff",
+                      border: "1px solid #F5D5CE",
+                      borderRadius: "12px",
+                    }}
+                    formatter={(value: number, name: string, props: any) => [
+                      `¥${value.toFixed(2)} (${props.payload.quantity || 0}枝)`,
+                      name,
+                    ]}
+                  />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          {monthlyWaste.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-gray-100">
+              <p className="text-sm font-medium text-warm-600">
+                ⚠️ 损耗最多：{monthlyWaste.sort((a, b) => b.cost - a.cost)[0]?.name}，共损耗 ¥
+                {monthlyWaste.sort((a, b) => b.cost - a.cost)[0]?.cost.toFixed(2)}，建议下次少进点
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="card">
+        <h2 className="font-serif text-lg font-semibold text-gray-800 mb-4">近4周经营趋势</h2>
+        <p className="text-sm text-gray-400 mb-4">花束制作数量与损耗金额对比</p>
+        <div className="h-72">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={weeklyTrend}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#F5E6D3" />
+              <XAxis dataKey="week" tick={{ fill: "#666", fontSize: 12 }} />
+              <YAxis yAxisId="left" tick={{ fill: "#666", fontSize: 12 }} />
+              <YAxis yAxisId="right" orientation="right" tick={{ fill: "#666", fontSize: 12 }} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "#fff",
+                  border: "1px solid #F5D5CE",
+                  borderRadius: "12px",
+                }}
+              />
+              <Legend />
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="orders"
+                name="制作花束数(束)"
+                stroke="#7BA05B"
+                strokeWidth={3}
+                dot={{ fill: "#7BA05B", strokeWidth: 2, r: 5 }}
+                activeDot={{ r: 7 }}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="wasteCost"
+                name="损耗金额(元)"
+                stroke="#E8A87C"
+                strokeWidth={3}
+                dot={{ fill: "#E8A87C", strokeWidth: 2, r: 5 }}
+                activeDot={{ r: 7 }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {monthlyWaste.length > 0 && (
+        <div className="card">
+          <h2 className="font-serif text-lg font-semibold text-gray-800 mb-4">本月损耗明细</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="text-left text-sm text-gray-500 border-b border-gray-100">
+                  <th className="pb-3 font-medium">花材</th>
+                  <th className="pb-3 font-medium">损耗数量</th>
+                  <th className="pb-3 font-medium">损耗金额</th>
+                  <th className="pb-3 font-medium">占比</th>
+                  <th className="pb-3 font-medium">建议</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyWaste
+                  .sort((a, b) => b.cost - a.cost)
+                  .map((w) => (
+                    <tr key={w.flowerId} className="border-b border-gray-50">
+                      <td className="py-3 font-medium text-gray-800">
+                        {flowers.find((f) => f.id === w.flowerId)?.emoji} {w.name}
+                      </td>
+                      <td className="py-3 text-gray-700">{w.quantity} 枝</td>
+                      <td className="py-3 font-medium text-warm-600">¥{w.cost.toFixed(2)}</td>
+                      <td className="py-3 text-gray-600">
+                        {totalMonthWaste > 0 ? ((w.cost / totalMonthWaste) * 100).toFixed(1) : 0}%
+                      </td>
+                      <td className="py-3">
+                        {w.cost / totalMonthWaste > 0.3 ? (
+                          <span className="bg-warm-300/30 text-warm-600 text-xs px-2 py-1 rounded-full">
+                            建议减少进货
+                          </span>
+                        ) : (
+                          <span className="bg-leaf-50 text-leaf-600 text-xs px-2 py-1 rounded-full">正常水平</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
